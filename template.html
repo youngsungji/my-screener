@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>코스피 상위 200 스크리너</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #fff; --ink: #1b1f24; --muted: #6a737d; --line: #e3e6ea;
+    --ok: #1a7f37; --ok-bg: #e7f5ec; --no: #b42318; --no-bg: #fdecea; --accent: #2457c5;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font-family: "Pretendard", "Malgun Gothic", "Apple SD Gothic Neo", system-ui, sans-serif; line-height: 1.5; }
+  main { max-width: 1120px; margin: 0 auto; padding: 32px 20px 64px; }
+  h1 { font-size: 24px; margin: 0 0 4px; }
+  h2 { font-size: 18px; margin: 36px 0 12px; }
+  .sub { color: var(--muted); font-size: 14px; }
+  .conds { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 8px; }
+  .chip { background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; font-size: 14px; }
+  .interp { font-size: 13px; color: var(--muted); background: var(--card); border-left: 3px solid var(--accent);
+            padding: 8px 12px; margin: 12px 0; border-radius: 0 6px 6px 0; }
+  .summary { font-size: 15px; margin: 16px 0 0; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; }
+  .card.near { border-style: dashed; }
+  .card-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .name { font-size: 18px; font-weight: 700; }
+  .code { color: var(--muted); font-size: 13px; margin-left: 4px; font-weight: 400; }
+  .rank { font-size: 12px; color: var(--muted); white-space: nowrap; }
+  .price { font-size: 22px; font-weight: 700; margin-top: 6px; font-variant-numeric: tabular-nums; }
+  .src { font-size: 11.5px; color: var(--muted); }
+  .src a { color: var(--muted); }
+  .cond { display: grid; grid-template-columns: 26px 1fr; gap: 0 6px; padding: 10px 0 0; margin-top: 10px; border-top: 1px solid var(--line); }
+  .mark { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 14px; }
+  .mark.ok { background: var(--ok-bg); color: var(--ok); }
+  .mark.no { background: var(--no-bg); color: var(--no); }
+  .cond-title { font-size: 14px; font-weight: 600; }
+  .cond-val { font-size: 14px; font-variant-numeric: tabular-nums; }
+  .cond .src { grid-column: 2; }
+  .cap { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 13px; }
+  .empty { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; }
+  details { margin-top: 36px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px; }
+  summary { cursor: pointer; font-weight: 600; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 12px; font-variant-numeric: tabular-nums; }
+  th, td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+  th { position: sticky; top: 0; background: var(--card); color: var(--muted); font-weight: 600; }
+  td.l, th.l { text-align: left; }
+  td.ok { color: var(--ok); font-weight: 700; text-align: center; } td.no { color: var(--no); text-align: center; }
+  tr.pass td { background: var(--ok-bg); }
+  .tablewrap { max-height: 600px; overflow: auto; }
+  footer { margin-top: 40px; font-size: 12px; color: var(--muted); }
+  footer a { color: var(--muted); }
+</style>
+</head>
+<body>
+<main id="app"></main>
+<script>
+const DATA = /*__DATA__*/null;
+
+const app = document.getElementById("app");
+if (!DATA) {
+  app.innerHTML = "<h1>데이터가 없습니다</h1><p>screener.py 를 실행하면 index.html 이 만들어집니다.</p>";
+} else render(DATA);
+
+function won(n) { return Math.round(n).toLocaleString("ko-KR") + "원"; }
+function capText(n) {
+  const jo = n / 1e12;
+  return jo >= 1 ? jo.toLocaleString("ko-KR", {maximumFractionDigits: 1}) + "조원"
+                 : Math.round(n / 1e8).toLocaleString("ko-KR") + "억원";
+}
+function pct(n) { return (n >= 0 ? "+" : "") + n.toFixed(1) + "%"; }
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+
+function render(D) {
+  const P = D.params, d = D.rs_date;
+  const FDR = "FinanceDataReader";
+  const rsLink = `<a href="${esc(D.rs_url)}" target="_blank" rel="noopener">달리나음 RS</a>`;
+  const ok = D.stocks.filter(s => !s.error);
+  const pass = ok.filter(s => s.pass);
+  const errs = D.stocks.filter(s => s.error);
+
+  function condRow(okFlag, title, val, src) {
+    return `<div class="cond"><div class="mark ${okFlag ? "ok" : "no"}">${okFlag ? "✓" : "✗"}</div>
+      <div><div class="cond-title">${title}</div><div class="cond-val">${val}</div></div>
+      <div class="src">${src}</div></div>`;
+  }
+
+  function card(s, near) {
+    const capSrc = s.cap_price_src === "rs"
+      ? `주식 수 ${s.stocks.toLocaleString("ko-KR")}주(StockListing, ${D.listing_date} 받음) × ${d} 종가 ${won(s.cap_price)}(${rsLink} 표)`
+      : `주식 수 ${s.stocks.toLocaleString("ko-KR")}주(StockListing, ${D.listing_date} 받음) × ${d} 종가 ${won(s.cap_price)}(${FDR}, RS 표에 없음)`;
+    return `<div class="card${near ? " near" : ""}">
+      <div class="card-head"><div class="name">${esc(s.name)}<span class="code">${s.code}</span></div>
+        <div class="rank">시총 ${s.cap_rank}위${near ? ` · ${s.n_pass}/3 충족` : ""}</div></div>
+      <div class="price">${won(s.close)}</div>
+      <div class="src">${d} 종가 · ${FDR}</div>
+      ${condRow(s.c_high, `52주 최고가에서 ${P.near_high_pct}% 안`,
+        `최고가 ${won(s.high52)} 대비 ${pct(s.pct_from_high)}`,
+        `최고가: ${s.high52_date} 고가 (${s.high52_from}~${d} 일봉 고가 중 최대, 수정주가) · ${FDR}`)}
+      ${condRow(s.c_sma, `${P.sma_days}일 평균 가격보다 위`,
+        `${P.sma_days}일 평균 ${won(s.sma20)} 대비 ${pct(s.pct_vs_sma)}`,
+        `${s.sma20_from}~${d} ${P.sma_days}거래일 종가 평균 · ${FDR}`)}
+      ${condRow(s.c_rs, `RS 점수 ${P.rs_min}점 이상`,
+        s.rs == null ? "RS 점수 없음 (RS 표에서 제외된 종목)" : `RS ${s.rs}점` + (s.ret1y ? ` · 1년 수익률 ${esc(s.ret1y)}` : ""),
+        `${d} 코스피 상대강도 · ${rsLink}`)}
+      <div class="cap">시가총액 ${capText(s.market_cap)}<div class="src">${capSrc}</div></div>
+    </div>`;
+  }
+
+  let body = `
+    <h1>코스피 시가총액 상위 ${P.top_n} 스크리너</h1>
+    <div class="sub">기준일 ${d} (금) 종가 · 화면 생성 ${D.generated_at.replace("T", " ")}</div>
+    <div class="conds">
+      <span class="chip">52주 최고가에서 ${P.near_high_pct}% 안</span>
+      <span class="chip">${P.sma_days}일 평균 가격보다 위</span>
+      <span class="chip">RS 점수 ${P.rs_min}점 이상</span>
+    </div>
+    <div class="interp"><b>해석</b> · 52주 최고가 = 기준일까지 52주간 일봉 <b>고가</b>의 최댓값, "10% 안" = 종가 ≥ 최고가 × 0.9 ·
+      ${P.sma_days}일 평균 = 기준일 포함 최근 ${P.sma_days}거래일 <b>종가</b> 단순평균, 종가가 그보다 높으면 통과 ·
+      RS = ${rsLink} ${d} 코스피 표의 점수(RS 표에서 제외된 신규 상장 종목은 통과 못 함) ·
+      시총 순위 = StockListing 주식 수 × RS 표 종가(RS 표에 없는 종목만 ${FDR} 종가).</div>
+    <p class="summary">상위 ${P.top_n}종목 중 <b>${pass.length}종목</b>이 세 조건을 모두 만족합니다.${errs.length ? ` (주가를 못 받은 ${errs.length}종목 제외)` : ""}</p>`;
+
+  if (pass.length) {
+    pass.sort((a, b) => a.cap_rank - b.cap_rank);
+    body += `<h2>조건에 맞는 종목 (${pass.length})</h2><div class="grid">${pass.map(s => card(s, false)).join("")}</div>`;
+  } else {
+    const near = ok.slice().sort((a, b) => b.n_pass - a.n_pass || a.gap - b.gap || a.cap_rank - b.cap_rank).slice(0, 3);
+    body += `<h2>아깝게 빠진 종목</h2>
+      <div class="interp"><b>해석</b> · "가장 가까운" = 맞춘 조건 수가 많은 순, 같으면 모자란 정도의 합이 작은 순
+        (52주 조건은 −10%에 모자란 %p, 20일 평균은 밑돈 %, RS는 80점에 모자란 점수를 1점=1로 더함).</div>
+      <div class="grid">${near.map(s => card(s, true)).join("")}</div>`;
+  }
+
+  const rows = D.stocks.slice().sort((a, b) => a.cap_rank - b.cap_rank).map(s => s.error
+    ? `<tr><td>${s.cap_rank}</td><td class="l">${esc(s.name)}</td><td class="l">${s.code}</td><td>${capText(s.market_cap)}</td><td colspan="7" class="l">${esc(s.error)}</td></tr>`
+    : `<tr class="${s.pass ? "pass" : ""}"><td>${s.cap_rank}</td><td class="l">${esc(s.name)}</td><td class="l">${s.code}</td>
+        <td>${capText(s.market_cap)}</td><td>${Math.round(s.close).toLocaleString("ko-KR")}</td>
+        <td>${pct(s.pct_from_high)}</td><td class="${s.c_high ? "ok" : "no"}">${s.c_high ? "✓" : "✗"}</td>
+        <td>${pct(s.pct_vs_sma)}</td><td class="${s.c_sma ? "ok" : "no"}">${s.c_sma ? "✓" : "✗"}</td>
+        <td>${s.rs ?? "–"}</td><td class="${s.c_rs ? "ok" : "no"}">${s.c_rs ? "✓" : "✗"}</td></tr>`).join("");
+  body += `<details><summary>상위 ${P.top_n}종목 전체 보기</summary>
+    <div class="src" style="margin-top:8px">종가·52주 최고가 대비·${P.sma_days}일 평균 대비: ${d} 기준, ${FDR} · RS: ${d}, ${rsLink} · 시가총액: StockListing 주식 수(${D.listing_date} 받음) × ${d} RS 표 종가</div>
+    <div class="tablewrap"><table><thead><tr><th>시총순위</th><th class="l">종목</th><th class="l">코드</th><th>시가총액</th><th>종가</th>
+      <th>52주 최고가 대비</th><th></th><th>${P.sma_days}일 평균 대비</th><th></th><th>RS</th><th></th></tr></thead>
+      <tbody>${rows}</tbody></table></div></details>
+    <footer>출처: 주가·상장회사 목록 — <a href="https://github.com/FinanceData/FinanceDataReader" target="_blank" rel="noopener">FinanceDataReader</a>,
+      RS 점수 — <a href="${esc(D.rs_url)}" target="_blank" rel="noopener">달리나음 RS (${d} 코스피 상대강도)</a>, 사이트에 공개된 표의 점수만 읽어 옴.
+      투자 판단은 본인 책임이며 이 화면은 투자 권유가 아닙니다.</footer>`;
+  app.innerHTML = body;
+}
+</script>
+</body>
+</html>
